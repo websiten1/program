@@ -1,0 +1,211 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Auth (single user) ──────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  settings     Settings?
+  dayInstances DayInstance[]
+  dayTemplates DayTemplate[]
+  exerciseDefs ExerciseTemplate[]
+}
+
+enum AccentColor {
+  AMBER
+  GREEN_TACTICAL
+  GREEN_PHOSPHOR
+}
+
+model Settings {
+  id                  String      @id @default(cuid())
+  userId              String      @unique
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accentColor         AccentColor @default(AMBER)
+  wakeTime            String      @default("04:00") // "HH:mm"
+  sleepTime           String      @default("21:00")
+  outreachDailyTarget Int         @default(5)
+  updatedAt           DateTime    @updatedAt
+}
+
+// ─── Program templates (editable "orar") ─────────────────────────────
+
+enum DayTemplateKind {
+  WEEKDAY
+  WEEKEND
+  CUSTOM // e.g. exam day, travel day — applied manually to a date
+}
+
+enum WorkoutDayType {
+  PUSH
+  BACK_BICEPS
+  LEGS
+  REST
+}
+
+model DayTemplate {
+  id              String          @id @default(cuid())
+  userId          String
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String // "Zi de scoala", "Weekend", "Zi de examen"...
+  kind            DayTemplateKind
+  workoutDayType  WorkoutDayType  @default(REST)
+  isSystemDefault Boolean         @default(false) // auto-assigned by weekday if true
+  weekdays        Int[]           @default([]) // 0=Sun..6=Sat, used when isSystemDefault
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  blocks       TemplateBlock[]
+  dayInstances DayInstance[]
+
+  @@index([userId])
+}
+
+enum BlockType {
+  COMMUTE
+  GYM
+  HYGIENE
+  FAITH
+  MONEY
+  SCHOOL
+  DEEP_WORK
+  PARTNER
+  MINISTRY
+  MEAL
+  FREE_TIME
+  READING
+  SLEEP
+  CUSTOM
+}
+
+model TemplateBlock {
+  id            String      @id @default(cuid())
+  dayTemplateId String
+  dayTemplate   DayTemplate @relation(fields: [dayTemplateId], references: [id], onDelete: Cascade)
+  label         String
+  startTime     String // "HH:mm"
+  endTime       String
+  type          BlockType
+  icon          String? // lucide icon name
+  order         Int
+
+  @@index([dayTemplateId])
+}
+
+// ─── Calendar days (concrete dates) ───────────────────────────────────
+
+model DayInstance {
+  id             String      @id @default(cuid())
+  userId         String
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date           DateTime    @db.Date
+  dayTemplateId  String
+  dayTemplate    DayTemplate @relation(fields: [dayTemplateId], references: [id])
+  notes          String?
+  outreachCount  Int         @default(0)
+  outreachTarget Int         @default(5)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  blocks         BlockInstance[]
+  goals          DailyGoal[]
+  tasks          Task[]
+  workoutSession WorkoutSession?
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
+
+model BlockInstance {
+  id            String      @id @default(cuid())
+  dayInstanceId String
+  dayInstance   DayInstance @relation(fields: [dayInstanceId], references: [id], onDelete: Cascade)
+  label         String
+  startTime     String
+  endTime       String
+  type          BlockType
+  icon          String?
+  order         Int
+  completed     Boolean     @default(false)
+  completedAt   DateTime?
+
+  @@index([dayInstanceId])
+}
+
+model DailyGoal {
+  id            String      @id @default(cuid())
+  dayInstanceId String
+  dayInstance   DayInstance @relation(fields: [dayInstanceId], references: [id], onDelete: Cascade)
+  text          String
+  order         Int // 1..3
+  done          Boolean     @default(false)
+
+  @@index([dayInstanceId])
+}
+
+model Task {
+  id            String      @id @default(cuid())
+  dayInstanceId String
+  dayInstance   DayInstance @relation(fields: [dayInstanceId], references: [id], onDelete: Cascade)
+  title         String
+  time          String? // "HH:mm", optional
+  done          Boolean     @default(false)
+  order         Int         @default(0)
+
+  @@index([dayInstanceId])
+}
+
+// ─── Gym tracking ──────────────────────────────────────────────────────
+
+model ExerciseTemplate {
+  id             String         @id @default(cuid())
+  userId         String
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workoutDayType WorkoutDayType
+  name           String
+  targetSets     Int
+  targetReps     String // "8-10", "12-15", "40s"...
+  muscleGroup    String?
+  order          Int
+
+  logs ExerciseLog[]
+
+  @@index([userId, workoutDayType])
+}
+
+model WorkoutSession {
+  id             String         @id @default(cuid())
+  dayInstanceId  String         @unique
+  dayInstance    DayInstance    @relation(fields: [dayInstanceId], references: [id], onDelete: Cascade)
+  workoutDayType WorkoutDayType
+  notes          String?
+  createdAt      DateTime       @default(now())
+
+  logs ExerciseLog[]
+}
+
+model ExerciseLog {
+  id                 String            @id @default(cuid())
+  workoutSessionId   String
+  workoutSession     WorkoutSession    @relation(fields: [workoutSessionId], references: [id], onDelete: Cascade)
+  exerciseTemplateId String?
+  exerciseTemplate   ExerciseTemplate? @relation(fields: [exerciseTemplateId], references: [id], onDelete: SetNull)
+  exerciseName       String // snapshot, survives template edits/deletes
+  setNumber          Int
+  weightKg           Float
+  reps               Int
+  order              Int
+
+  @@index([workoutSessionId])
+  @@index([exerciseTemplateId])
+}
